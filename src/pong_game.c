@@ -2,7 +2,7 @@
  * Pong 게임 (터미널, 순수 C) — 학습된 DQN(v2 모델)이 왼쪽 패들을 조종한다
  * 자료구조 및 실습 기말프로젝트
  *
- *   build : make game        (gcc -O2 -Wall -DPRED -o pong_game pong_game.c ranking.c -lm)
+ *   build : make game        (gcc -O2 -Wall -DPRED -o pong_game src/pong_game.c src/ranking.c -lm)
  *   usage : ./pong_game [모델.bin]     기본값 models/final_model.bin
  *
  * 게임 로직(물리·AI·난이도·점수)은 pong_core.h, 랭킹 TOP 10 은 ranking.c 를 그대로 쓴다.

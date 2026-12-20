@@ -1,5 +1,5 @@
 #define main orig_main
-#include "../pong_dqn_v2.c"
+#include "../src/pong_dqn_v2.c"
 #undef main
 static Net load(const char*p){ Net n; FILE*f=fopen(p,"rb"); if(!f||fread(&n,sizeof n,1,f)!=1){fprintf(stderr,"load fail %s\n",p);exit(1);} fclose(f); return n; }
 static void seedit(unsigned long long x){ rs = x*2654435761ULL+12345; for(int i=0;i<30;i++)rnd(); }

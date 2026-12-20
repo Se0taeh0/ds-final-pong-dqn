@@ -2,7 +2,7 @@
  * Pong + DQN  (순수 C, 외부 라이브러리 없음)
  * 자료구조 및 실습 기말프로젝트 프로토타입
  *
- *   build : gcc -O2 -o pong_dqn pong_dqn.c -lm
+ *   build : make pong_dqn_v2
  *   usage : ./pong_dqn gradcheck          역전파 수치 검증
  *           ./pong_dqn train [steps] [seed]   학습 -> best.bin, train_log.csv
  *           ./pong_dqn eval best.bin      학습된 정책 평가
@@ -24,7 +24,11 @@
 /* ================= 1. 설정 ================= */
 
 /* 신경망 크기: 입력 6 -> 은닉 64 -> 은닉 64 -> 출력 3 (위/정지/아래의 Q값) */
+#ifdef PRED
+#define IN   7
+#else
 #define IN   6
+#endif
 #define H    64
 #define OUT  3
 
@@ -32,14 +36,17 @@
 #define BATCH          32        /* 한 번에 학습할 샘플 수 */
 #define WARMUP         2000      /* 버퍼가 이만큼 찰 때까지 학습 안 함 */
 #define REPLAY_CAP     50000     /* 리플레이 버퍼 크기 */
-#define TARGET_SYNC    1000      /* 타깃망 복사 주기 (step) */
-#define GAMMA          0.95f     /* 할인율 */
-#define LR             3e-4f     /* Adam 학습률 */
+static int TARGET_SYNC = 1000;   /* env SYNC */
+static int DDQN = 0;             /* env DDQN=1 이면 Double DQN */
+static float GAMMA = 0.95f;      /* 할인율 (env GAMMA) */
+static float HIT_R = 0.3f;       /* 받아침 보상 (env HIT_R) */
+static const char *TAG = "x";    /* 출력 파일 접두어 (env TAG) */
+static float LR = 3e-4f;         /* env LR */
 #define EPS_MIN        0.05f     /* 탐험 확률 하한 */
 #define EPS_DECAY      0.4f      /* 전체 step 의 40% 동안 1.0 -> EPS_MIN */
 #define MAX_EP_STEPS   500       /* 에피소드 최대 길이 */
 #define EVAL_EVERY     20000
-#define EVAL_POINTS    300
+#define EVAL_POINTS    1000
 
 /* Pong 물리 (좌표는 0~1) */
 #define PADDLE_HALF    0.10f     /* 패들 절반 높이 */
@@ -177,6 +184,24 @@ static void env_obs(const Env *e, REAL *s)
 {
     s[0] = e->bx;  s[1] = e->by;  s[2] = e->bvx * 20;  s[3] = e->bvy * 20;
     s[4] = e->py;  s[5] = e->oy;
+#ifdef PRED
+    if (e->bvx < 0) {                       /* 내 쪽으로 오는 공: 벽 반사를 접어서 도착 y 계산 */
+        REAL t = e->bx / (-e->bvx), y = fmodf(e->by + e->bvy * t, 2.0f);
+        if (y < 0) y += 2.0f;
+        s[6] = y > 1 ? 2.0f - y : y;
+    } else s[6] = 0.5f;
+#endif
+}
+
+static float SHAPE = 0.0f;       /* env SHAPE: 포텐셜 shaping 계수 K (0=끔) */
+/* Φ(s) = -K*|내 패들 y - 착지 예측 y| (공이 내 쪽으로 올 때만, 아니면 0) */
+static REAL phi(const Env *e)
+{
+    if (SHAPE == 0.0f || e->bvx >= 0) return 0;
+    REAL t = e->bx / (-e->bvx), y = fmodf(e->by + e->bvy * t, 2.0f);
+    if (y < 0) y += 2.0f;
+    if (y > 1) y = 2.0f - y;
+    return -SHAPE * fabsf(e->py - y);
 }
 
 /* 패들에 맞았을 때: 맞은 위치(중심에서 얼마나 먼가)에 따라 공의 y 속도를 바꾼다 */
@@ -211,7 +236,7 @@ static REAL env_step(Env *e, int act, int *done, int *hit, int *won)
             e->bx  = -e->bx;
             e->bvx = fminf(-e->bvx * 1.04f, BALL_VX_MAX);  /* 받을 때마다 4% 가속 */
             e->bvy = spin(e->bvy, e->by, e->py);
-            r = 0.3f;  *hit = 1;
+            r = HIT_R;  *hit = 1;
         } else { r = -1; *done = 1; }
     } else if (e->bx >= 1) {                               /* 오른쪽 끝: 상대 차례 */
         if (fabsf(e->by - e->oy) <= PADDLE_HALF) {
@@ -246,6 +271,7 @@ static const Tr *rp_sample(const Replay *q) { return &q->buf[rnd() % q->size]; }
 
 /* ================= 7. 평가 ================= */
 
+static int argmax(const REAL *q);
 static int argmax(const REAL *q)
 {
     int b = 0;
@@ -330,7 +356,8 @@ static void compute_batch_gradient(const Net *on, const Net *tg, const Replay *r
         REAL target = x->r;
         if (!x->d) {
             forward(tg, x->s2, t1, t2, tq);                   /* 타깃망으로 다음 상태 평가 */
-            target += GAMMA * fmaxf(tq[0], fmaxf(tq[1], tq[2]));
+            if (DDQN) { REAL oq[OUT], o1[H], o2[H]; forward(on, x->s2, o1, o2, oq); target += GAMMA * tq[argmax(oq)]; }
+            else target += GAMMA * fmaxf(tq[0], fmaxf(tq[1], tq[2]));
         }
         REAL dq[OUT] = { 0, 0, 0 };
         dq[x->a] = clampf(q[x->a] - target, -1, 1) / BATCH;   /* 고른 행동의 출력만 기울기 */
@@ -350,11 +377,13 @@ static int train(long steps, unsigned long long seed)
 
     Eval base = evaluate(&on, EVAL_POINTS, 1);
     printf("baseline random policy: win=%.3f hits/point=%.2f\n", base.win, base.hits);
-    FILE *lg = fopen("train_log.csv", "w");
+    char logname[128], bestname[128], finalname[128];
+    snprintf(logname,128,"%s_log.csv",TAG); snprintf(bestname,128,"%s_best.bin",TAG); snprintf(finalname,128,"%s_final.bin",TAG);
+    FILE *lg = fopen(logname, "w");
     fprintf(lg, "step,eps,eval_win,eval_hits,sec\n");
 
     REAL s[IN], h1[H], h2[H], q[OUT];
-    REAL best = -1;  clock_t t0 = clock();  int ep_steps = 0;
+    REAL best = -1, sel_win = 0;  clock_t t0 = clock();  int ep_steps = 0;
 
     for (long t = 1; t <= steps; t++) {
         /* (1) 행동 선택: ε-greedy. ε 는 1.0 에서 EPS_MIN 까지 선형 감소 */
@@ -366,7 +395,9 @@ static int train(long steps, unsigned long long seed)
 
         /* (2) 환경 진행 + 경험 저장 */
         int done, hit, won;
+        REAL ph0 = phi(&e);
         REAL r = env_step(&e, a, &done, &hit, &won);
+        r += GAMMA * (done ? 0 : phi(&e)) - ph0;   /* shaping: 평가 점수와 무관, 학습 신호에만 */
         ep_steps++;
         Tr tr;
         memcpy(tr.s, s, sizeof s);  env_obs(&e, tr.s2);
@@ -393,13 +424,14 @@ static int train(long steps, unsigned long long seed)
             fflush(lg);
             REAL score = ev.win + 0.001f * ev.hits;           /* 승률 우선, 동률이면 받아침 */
             if (score > best) {
-                best = score;
-                FILE *f = fopen("best.bin", "wb");  fwrite(&on, sizeof on, 1, f);  fclose(f);
+                best = score;  sel_win = ev.win;
+                FILE *f = fopen(bestname, "wb");  fwrite(&on, sizeof on, 1, f);  fclose(f);
             }
         }
     }
     fclose(lg);
-    printf("best weights saved -> best.bin\n");
+    { FILE *f = fopen(finalname, "wb"); fwrite(&on, sizeof on, 1, f); fclose(f); }
+    { Eval fe = evaluate(&on, 5000, 0); printf("FINAL tag=%s shape=%g lr=%g sync=%d ddqn=%d in=%d steps=%ld gamma=%.2f hit_r=%.2f seed=%llu  final_win=%.4f final_hits=%.2f  sel_win=%.4f\n", TAG, SHAPE, LR, TARGET_SYNC, DDQN, IN, steps, GAMMA, HIT_R, seed, fe.win, fe.hits, sel_win); }
     return 0;
 }
 
@@ -414,6 +446,13 @@ int main(int argc, char **argv)
     }
     if (!strcmp(argv[1], "gradcheck")) { rs ^= 12345;  return gradcheck(); }
 
+    if (getenv("GAMMA")) GAMMA = atof(getenv("GAMMA"));
+    if (getenv("HIT_R")) HIT_R = atof(getenv("HIT_R"));
+    if (getenv("SHAPE")) SHAPE = atof(getenv("SHAPE"));
+    if (getenv("LR")) LR = atof(getenv("LR"));
+    if (getenv("SYNC")) TARGET_SYNC = atoi(getenv("SYNC"));
+    if (getenv("DDQN")) DDQN = atoi(getenv("DDQN"));
+    if (getenv("TAG")) TAG = getenv("TAG");
     if (!strcmp(argv[1], "train"))
         return train(argc > 2 ? atol(argv[2]) : 300000,
                      argc > 3 ? strtoull(argv[3], 0, 10) : 1);

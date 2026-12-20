@@ -13,8 +13,8 @@
                 "-DPRED",
                 "-o",
                 "pong_game.exe",
-                "pong_game.c",
-                "ranking.c",
+                "src/pong_game.c",
+                "src/ranking.c",
                 "-lm"
             ],
             "options": {

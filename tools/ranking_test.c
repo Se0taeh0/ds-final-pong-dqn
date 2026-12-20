@@ -1,5 +1,5 @@
 /* ranking_test.c — 랭킹 모듈 자동 테스트.  빌드·실행: make ranking-test */
-#include "../ranking.h"
+#include "../src/ranking.h"
 #include <stdio.h>
 #include <string.h>
 

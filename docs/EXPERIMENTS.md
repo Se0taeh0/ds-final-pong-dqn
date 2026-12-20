@@ -8,7 +8,7 @@
 - 원본 DQN `best.bin` ≈85% (300점 평가로 고른 체크포인트)
 - 바운스를 반영한 착지 예측 정책(손코딩, 학습 아님) 99.99~100% → 100%에 가까운 승률이 환경상 가능함의 증거
 
-## 변경점 (`pong_dqn_v2.c`, 빌드: `make pong_dqn_v2`)
+## 변경점 (`src/pong_dqn_v2.c`, 빌드: `make pong_dqn_v2`)
 1. `-DPRED`: 관측에 **착지 예측 y**(벽 바운스 반영, 공이 멀어지면 0.5) 1개 추가 → 입력 7, 파라미터 4,867
 2. **포텐셜 shaping** (`SHAPE`=K): Φ(s)=−K·|내 패들 y − 착지 y|, 보상에 γΦ(s')−Φ(s) 추가. 학습 신호에만 들어가고 평가 승률 정의는 그대로
 3. 환경변수로 γ, hit 보상, LR, target sync, Double DQN, TAG 제어. EVAL_POINTS 300→1000, 종료 시 마지막 체크포인트 5000점 재평가
@@ -44,6 +44,6 @@
 
 ## 재현·기록
 - 실험 스크립트/결과: `experiments/` (`jobs*.txt` = 태그|바이너리|스텝|시드|환경변수, `results*.txt`, `logs/*_log.csv`)
-- `exp_v1/2/3_*.c`는 각 단계 당시 소스(현재 `pong_dqn_v2.c`는 v3 + 선택 점수 로그 수정판). 학습 `best_eval` 값은 승률+0.001×받아침이라 1을 넘을 수 있으며, v3까지의 W&B `best_eval`에 해당. v4부터 `sel_win`(순수 승률)
+- `exp_v1/2/3_*.c`는 각 단계 당시 소스(현재 `src/pong_dqn_v2.c`는 v3 + 선택 점수 로그 수정판). 학습 `best_eval` 값은 승률+0.001×받아침이라 1을 넘을 수 있으며, v3까지의 W&B `best_eval`에 해당. v4부터 `sel_win`(순수 승률)
 - W&B: https://forge.coreweave.com/wandb/yeounhyeok-hansung-univ-/ds-pong-dqn (태그 exp2/exp3/exp4)
 - KL 기반 실시간 적응은 미구현(보류), 자기대전·플레이 화면·랭킹도 미구현
